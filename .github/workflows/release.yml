@@ -86,8 +86,12 @@ jobs:
           pattern: meredian-*
           path: release-assets
           merge-multiple: true
+      - name: Get release name
+        id: version
+        run: echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.version.outputs.name }}
           files: release-assets/*
           fail_on_unmatched_files: true
           generate_release_notes: true

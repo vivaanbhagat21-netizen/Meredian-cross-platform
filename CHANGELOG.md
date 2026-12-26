@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — macOS and menu bar
+## 1.0.0 — Cross-platform release
 
 - Added macOS Intel and Apple silicon packaging and a cross-platform release workflow.
 - Added a macOS menu bar Pomodoro timer with focus and break presets, pause, and reset.

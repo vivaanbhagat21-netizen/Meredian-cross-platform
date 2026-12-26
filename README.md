@@ -33,7 +33,7 @@ npm run build:mac
 
 Outputs are written to `release/`. macOS builds produce separate Intel and Apple silicon DMGs and ZIPs. Windows builds produce an NSIS installer and portable executable.
 
-The GitHub Actions workflow verifies both platforms on pushes and pull requests. To publish, push a tag matching the package version, such as `v1.2.0`. The workflow builds both platforms and attaches the files to a GitHub Release. Update metadata points to the repository running the workflow.
+The GitHub Actions workflow verifies both platforms on pushes and pull requests. To publish, push a tag matching the package version, such as `v1.0.0`. The workflow builds both platforms and attaches the files to a GitHub Release. Update metadata points to the repository running the workflow.
 
 For trusted macOS distribution, configure the repository secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` with a Developer ID certificate and notarization credentials. Without signing and notarization, Gatekeeper may warn or block the app and macOS automatic updates will not work. Windows signing can use `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`.
 
