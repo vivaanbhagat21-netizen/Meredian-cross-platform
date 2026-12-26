@@ -56,7 +56,12 @@ jobs:
         run: node -e "if ('v' + require('./package.json').version !== process.env.GITHUB_REF_NAME) process.exit(1)"
       - run: npm ci
       - name: Build installers
-        run: npm run ${{ matrix.command }}
+        shell: bash
+        run: |
+          for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!key}" ]]; then unset "$key"; fi
+          done
+          npm run ${{ matrix.command }}
         env:
           CSC_LINK: ${{ secrets[matrix.cscLink] }}
           CSC_KEY_PASSWORD: ${{ secrets[matrix.cscPassword] }}
