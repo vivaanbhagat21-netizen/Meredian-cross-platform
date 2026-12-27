@@ -22,6 +22,12 @@ The desktop window opens after Vite starts. Use `npm run typecheck` and `npm tes
 - School website sessions depend on each site's own cookies and sign-in policy.
 - Launch at sign-in can be enabled in Settings. On macOS this requires an installed packaged app.
 
+## Set up local AI
+
+Open **Settings → Local AI · Ollama**. Choose **Install Ollama** to open the official installer page, install and open Ollama, then choose **Check connection**. Select a model and choose **Install model**. Enable local AI review after the download finishes.
+
+The crawler first checks assignment links, LMS types, and submission evidence. It skips announcements and shared resources that lack assignment evidence. When enabled, Ollama reviews uncertain candidates locally. If Ollama is unavailable, confirmed assignments still import and uncertain candidates are skipped.
+
 ## Build and release
 
 Build Windows installers on Windows and macOS installers on a Mac.
@@ -31,9 +37,9 @@ npm run build:win
 npm run build:mac
 ```
 
-Outputs are written to `release/`. macOS builds produce separate Intel and Apple silicon DMGs and ZIPs. Windows builds produce an NSIS installer and portable executable.
+Outputs are written to `release/`. macOS builds produce separate Intel and Apple silicon DMGs and ZIPs. Local Windows builds produce an NSIS installer and portable executable.
 
-The GitHub Actions workflow verifies both platforms on pushes and pull requests. To publish, push a tag matching the package version, such as `v1.0.0`. The workflow builds both platforms and attaches the files to a GitHub Release. Update metadata points to the repository running the workflow.
+The GitHub Actions workflow verifies both platforms on pushes and pull requests. To publish, push a tag matching the package version, such as `v1.0.1`. The workflow builds macOS installers and attaches them to a GitHub Release. Update metadata points to the repository running the workflow.
 
 For trusted macOS distribution, configure the repository secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` with a Developer ID certificate and notarization credentials. Without signing and notarization, Gatekeeper may warn or block the app and macOS automatic updates will not work. Windows signing can use `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`.
 

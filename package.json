@@ -1,7 +1,7 @@
 {
   "name": "meredian",
   "productName": "Meredian",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Meredian — a desktop academic workspace for students.",
   "author": "Meredian",
   "main": "electron/main.mjs",

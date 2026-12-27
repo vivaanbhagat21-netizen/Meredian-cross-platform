@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — Local AI and crawler improvements
+
+- Added Ollama setup, local model downloads, and optional review of uncertain crawl results.
+- Distinguished assignments from announcements and shared resources using LMS types, links, and submission evidence.
+- Added a transparent title bar with a white Meredian logo and a timer display toggle.
+
 ## 1.0.0 — Cross-platform release
 
 - Added macOS Intel and Apple silicon packaging and a cross-platform release workflow.

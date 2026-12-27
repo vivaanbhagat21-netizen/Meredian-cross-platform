@@ -34,11 +34,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: windows-latest
-            platform: windows
-            command: build:win
-            cscLink: WIN_CSC_LINK
-            cscPassword: WIN_CSC_KEY_PASSWORD
           - os: macos-latest
             platform: macos
             command: build:mac
@@ -73,7 +68,6 @@ jobs:
           name: meredian-${{ matrix.platform }}
           if-no-files-found: error
           path: |
-            release/*.exe
             release/*.dmg
             release/*.zip
             release/*.blockmap

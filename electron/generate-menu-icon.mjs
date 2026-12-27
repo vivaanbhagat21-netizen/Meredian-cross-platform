@@ -1,4 +1,4 @@
-// Generate monochrome macOS menu bar template images with transparent backgrounds.
+// Generate white Meredian menu bar images with transparent backgrounds.
 import { deflateSync } from "node:zlib";
 import { writeFileSync } from "node:fs";
 
@@ -25,6 +25,17 @@ function distanceToSegment(x, y, ax, ay, bx, by) {
   return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay));
 }
 
+function insideLogo(x, y) {
+  const points = [[14.6, 3.4], [3.4, 8.6], [9.15, 8.85], [10.35, 14.6]];
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, ay] = points[i], [bx, by] = points[j];
+    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+    if (distanceToSegment(x, y, ax, ay, bx, by) < .55) return true;
+  }
+  return inside;
+}
+
 function makeIcon(size) {
   const pixels = Buffer.alloc(size * (1 + size * 4));
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
@@ -32,13 +43,11 @@ function makeIcon(size) {
     for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) {
       const px = (x + (sx + .5) / 4) * 18 / size;
       const py = (y + (sy + .5) / 4) * 18 / size;
-      const ring = Math.abs(Math.hypot(px - 9, py - 9.7) - 6.1) < .85;
-      const hand = distanceToSegment(px, py, 9, 6, 9, 9.7) < .8 ||
-        distanceToSegment(px, py, 9, 9.7, 12, 11.4) < .8;
-      const crown = distanceToSegment(px, py, 7.4, 2, 10.6, 2) < .85;
-      if (ring || hand || crown) count++;
+      if (insideLogo(px, py)) count++;
     }
-    pixels[y * (1 + size * 4) + 1 + x * 4 + 3] = Math.round(count * 255 / 16);
+    const offset = y * (1 + size * 4) + 1 + x * 4;
+    pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = 255;
+    pixels[offset + 3] = Math.round(count * 255 / 16);
   }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size, 0);

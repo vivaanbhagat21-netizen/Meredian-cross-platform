@@ -111,6 +111,7 @@ test("Toddle DOM extractor keeps adjacent sibling tasks separate and merges univ
   const row1Sub = makeEl({ tag: "div", text: "Biology (MYP 5)" });
   const row1 = makeEl({
     tag: "div",
+    attrs: { "data-assignment-id": "a1" },
     text: "Lab Analysis Draft\nBiology (MYP 5)\n28 Dec",
     children: [row1Title, row1Sub, row1Date]
   });
@@ -120,6 +121,7 @@ test("Toddle DOM extractor keeps adjacent sibling tasks separate and merges univ
   const row2Sub = makeEl({ tag: "div", text: "Individuals & Societies" });
   const row2 = makeEl({
     tag: "div",
+    attrs: { "data-assignment-id": "a2" },
     text: "History Source Check\nIndividuals & Societies\n29 Dec",
     children: [row2Title, row2Sub, row2Date]
   });
@@ -134,7 +136,7 @@ test("Toddle DOM extractor keeps adjacent sibling tasks separate and merges univ
   // Extra article that only matches universal fallback
   const fallbackCard = makeEl({
     tag: "article",
-    text: "Chemistry Homework Sheet\nDue 30 Dec 2026\n10 points",
+    text: "Chemistry Homework Sheet\nDue 30 Dec 2026\nSubmit your answers\n10 points",
     children: []
   });
 

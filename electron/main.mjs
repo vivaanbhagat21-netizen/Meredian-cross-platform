@@ -19,6 +19,7 @@ import { exec, execFile, spawn } from "node:child_process";
 import { decryptJson, encryptJson, hashPassword, verifyPassword } from "./crypto.mjs";
 import { encodeSession, decodeSession } from "./rememberedSession.mjs";
 import { createFocusState, updateFocus, advanceFocus, selectPomodoroPreset, formatFocusTime } from "./focusClock.mjs";
+import { DEFAULT_MODEL, LOCAL_MODELS, ollamaStatus, pullOllamaModel, reviewCandidates } from "./ollama.mjs";
 import {
   UNIVERSAL_CRAWLER_SCRIPT,
   PREPARE_PAGE_FOR_CRAWL_SCRIPT,
@@ -106,6 +107,7 @@ let isQuitting = false;
 let hotkeyProcess = null;
 let session = null;
 let sessionRemembered = false;
+let modelPullInProgress = false;
 let reminderTimer;
 let focusTimer;
 let autoCrawlTimer;
@@ -122,9 +124,10 @@ const DEFAULT_CRAWL_PERMISSIONS = [
 ];
 let focusState = createFocusState();
 let pomodoroMenu;
+let showMenuBarTimer = true;
 
 function publishFocus() {
-  broadcastFocus("focus:tick", { ...focusState });
+  broadcastFocus("focus:tick", { ...focusState, showMenuBarTimer });
   refreshPomodoroMenu();
 }
 
@@ -132,10 +135,12 @@ function refreshPomodoroMenu() {
   if (process.platform !== "darwin" || !tray || !pomodoroMenu) return;
   const time = formatFocusTime(focusState.remainingMs);
   const phase = focusState.phase === "shortBreak" ? "Short break" : focusState.phase === "longBreak" ? "Long break" : "Focus";
-  tray.setTitle(session ? ` ${time}` : "");
+  tray.setTitle(session && showMenuBarTimer ? ` ${time}` : "");
   tray.setToolTip(`Meredian · ${phase} · ${time}`);
   const status = pomodoroMenu.getMenuItemById("pomodoro-status");
   const toggle = pomodoroMenu.getMenuItemById("pomodoro-toggle");
+  const display = pomodoroMenu.getMenuItemById("show-menu-timer");
+  if (display) display.checked = showMenuBarTimer;
   if (status) status.label = session ? `${phase} · ${time}` : "Sign in to use Pomodoro";
   if (toggle) {
     toggle.label = focusState.running ? "Pause timer" : "Start timer";
@@ -241,6 +246,7 @@ function createWindow() {
     minHeight: 740,
     backgroundColor: "#041525",
     title: "Meredian",
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
     icon: path.join(__dirname, process.platform === "win32" ? "icon.ico" : "icon.png"),
     autoHideMenuBar: true,
     show: true,
@@ -670,7 +676,7 @@ function createTray() {
   const trayImage = process.platform === "darwin"
     ? nativeImage.createFromPath(path.join(__dirname, "menuTemplate.png"))
     : image;
-  if (process.platform === "darwin") trayImage.setTemplateImage(true);
+  if (process.platform === "darwin") trayImage.setTemplateImage(false);
   tray = new Tray(trayImage);
   const shortcutLabel = process.platform === "darwin" ? "Cmd+Shift+M" : "Ctrl+Alt+M";
   tray.setToolTip(`Meredian · ${shortcutLabel}`);
@@ -691,6 +697,11 @@ function createTray() {
         { id: "reset-preset", label: "Reset timer", click: () => {
           if (!session) return;
           focusState = updateFocus(focusState, { running: false, remainingMs: focusState.initialMs });
+          publishFocus();
+        } },
+        { id: "show-menu-timer", label: "Show timer beside logo", type: "checkbox", checked: showMenuBarTimer, click: item => {
+          showMenuBarTimer = item.checked;
+          writeJson("settings.json", { ...readJson("settings.json", {}), showMenuBarTimer });
           publishFocus();
         } },
         { type: "separator" }
@@ -728,6 +739,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     restoreSession();
+    showMenuBarTimer = readJson("settings.json", {}).showMenuBarTimer !== false;
     const googleSession = electronSession.fromPartition("persist:meredian-school-google");
     googleSession.setUserAgent(CHROME_USER_AGENT);
     googleSession.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -783,6 +795,45 @@ function requireSession() {
   if (!session) throw new Error("Sign in first.");
   return session;
 }
+
+async function classifyCrawlResult(result) {
+  const tasks = Array.isArray(result?.tasks) ? result.tasks : [];
+  const candidates = Array.isArray(result?.reviewCandidates) ? result.reviewCandidates.slice(0, 60)
+    .filter(t => t && typeof t.title === "string" && t.title.length <= 200) : [];
+  const settings = readJson("settings.json", {});
+  if (!settings.ollamaEnabled || !candidates.length) return { tasks, aiStatus: "off" };
+  try {
+    const approved = await reviewCandidates(candidates, settings.ollamaModel || DEFAULT_MODEL);
+    return { tasks: [...tasks, ...approved], aiStatus: "reviewed" };
+  } catch (err) {
+    logEvent("WARN", "Local AI review unavailable", err?.message || err);
+    return { tasks, aiStatus: "unavailable" };
+  }
+}
+
+ipcMain.handle("ai:status", (_e, model = DEFAULT_MODEL) => {
+  requireSession();
+  return ollamaStatus(model);
+});
+
+ipcMain.handle("ai:pull", async (event, model = DEFAULT_MODEL) => {
+  requireSession();
+  if (modelPullInProgress) throw new Error("A model download is already running.");
+  modelPullInProgress = true;
+  try {
+    await pullOllamaModel(model, progress => {
+      if (!event.sender.isDestroyed()) event.sender.send("ai:progress", progress);
+    });
+    return await ollamaStatus(model);
+  } finally {
+    modelPullInProgress = false;
+  }
+});
+
+ipcMain.handle("crawl:classify", (_e, result) => {
+  requireSession();
+  return classifyCrawlResult(result);
+});
 
 ipcMain.handle("auth:session", () => {
   if (!session) return null;
@@ -928,6 +979,10 @@ ipcMain.handle("settings:set", (_e, patch) => {
     ...patch
   };
   writeJson("settings.json", settings);
+  if (Object.prototype.hasOwnProperty.call(patch, "showMenuBarTimer")) {
+    showMenuBarTimer = Boolean(settings.showMenuBarTimer);
+    publishFocus();
+  }
   if (Object.prototype.hasOwnProperty.call(patch, "openAtLogin")) {
     applyAutoLaunch(settings.openAtLogin);
   }
@@ -1018,7 +1073,7 @@ ipcMain.handle("files:pick-downloads", async () => {
 });
 
 ipcMain.handle("focus:get", () => {
-  return { ...focusState };
+  return { ...focusState, showMenuBarTimer };
 });
 
 ipcMain.handle("focus:set", (_e, next) => {
@@ -1283,7 +1338,8 @@ ipcMain.handle("crawl:background", async (_e, payload) => {
       }
     }
 
-    const domTasks = Array.isArray(domResult?.tasks) ? domResult.tasks : [];
+    const reviewed = await classifyCrawlResult(domResult);
+    const domTasks = reviewed.tasks;
     const tasks = mergeTaskLists(apiTasks, domTasks);
     logEvent(
       "INFO",
@@ -1294,7 +1350,8 @@ ipcMain.handle("crawl:background", async (_e, payload) => {
       skipped: false,
       tasks,
       title: domResult?.title || pageTitle || "",
-      finalUrl
+      finalUrl,
+      aiStatus: reviewed.aiStatus
     };
   } catch (err) {
     logEvent("WARN", "Background crawl failed", `${targetUrl}: ${err?.message || err}`);

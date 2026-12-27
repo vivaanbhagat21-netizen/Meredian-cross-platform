@@ -23,6 +23,9 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   "notify:show",
   "shell:open",
   "crawl:background",
+  "crawl:classify",
+  "ai:status",
+  "ai:pull",
   "app:check-updates",
   "app:restart",
   "app:quit"
@@ -33,7 +36,8 @@ const ALLOWED_ON_CHANNELS = new Set([
   "focus:tick",
   "focus:blocked",
   "auto-crawl:trigger",
-  "update:status"
+  "update:status",
+  "ai:progress"
 ]);
 
 contextBridge.exposeInMainWorld("meredian", {

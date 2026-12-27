@@ -140,6 +140,46 @@ function CompassMark() {
   );
 }
 
+function DesktopHeader() {
+  const [showTimer, setShowTimer] = useState(true);
+  const [remaining, setRemaining] = useState(25 * 60_000);
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function sync(state: { remainingMs?: number; showMenuBarTimer?: boolean }) {
+      if (typeof state.remainingMs === "number") setRemaining(state.remainingMs);
+      if (typeof state.showMenuBarTimer === "boolean") setShowTimer(state.showMenuBarTimer);
+    }
+    api().invoke("focus:get").then(sync).catch(() => undefined);
+    const off = window.meredian.on("focus:tick", sync);
+    function dismiss(e: MouseEvent) {
+      if (!menuRef.current?.contains(e.target as Node)) setOpen(false);
+    }
+    function escape(e: KeyboardEvent) { if (e.key === "Escape") setOpen(false); }
+    document.addEventListener("mousedown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => { off(); document.removeEventListener("mousedown", dismiss); document.removeEventListener("keydown", escape); };
+  }, []);
+  const seconds = Math.ceil(Math.max(0, remaining) / 1000);
+  const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  return (
+    <header className={`desktop-header ${isMac ? "mac" : ""}`}>
+      <div className="desktop-header-menu" ref={menuRef}>
+        <button className="desktop-brand" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <CompassMark /><span>Meredian</span>{showTimer && <span className="header-timer">{time}</span>}
+        </button>
+        {open && <div className="desktop-header-popover">
+          <label className="row"><input type="checkbox" checked={showTimer} onChange={async e => {
+            const value = e.target.checked;
+            await api().invoke("settings:set", { showMenuBarTimer: value });
+            setShowTimer(value);
+          }} /> Show timer beside logo</label>
+        </div>}
+      </div>
+    </header>
+  );
+}
+
 function AmbientBackdrop() {
   return (
     <div className="ambient-layer" aria-hidden="true">
@@ -669,16 +709,8 @@ export default function App() {
       <AmbientBackdrop />
       <div className="grain" />
       <div className="shell">
+        <DesktopHeader />
         <nav className="nav">
-          <div className="brand">
-            <div className="compass">
-              <CompassMark />
-            </div>
-            <div>
-              <b>Meredian</b>
-              <span className="kicker">School Workspace</span>
-            </div>
-          </div>
           {[
             ["helm", "Home", LayoutDashboard],
             ["passage", "Browser", Compass],
@@ -1905,7 +1937,8 @@ function Passage({
         /* ignore prep errors */
       }
       const result = await (webRef.current as any).executeJavaScript(UNIVERSAL_CRAWLER_SCRIPT);
-      const rawTasks = result?.tasks || [];
+      const reviewed = await api().invoke("crawl:classify", result);
+      const rawTasks = reviewed?.tasks || [];
 
       if (!rawTasks.length) {
         const isLogin =
@@ -1921,7 +1954,9 @@ function Passage({
           domain: currentDomain,
           message: isLogin
             ? "You are currently on a login screen. Sign in with your school account first, then click 'Crawl Assignments'!"
-            : `No assignments or deadlines were detected on this page (${currentDomain || "current site"}). Navigate to an assignments, coursework, or calendar view and try again.`
+            : reviewed?.aiStatus === "unavailable"
+            ? "Ollama could not review uncertain items. Check the local service in Settings and try again."
+            : `No confirmed assignments were detected on this page (${currentDomain || "current site"}). Open a coursework view or enable local AI review in Settings.`
         });
         return;
       }
@@ -3886,6 +3921,93 @@ function Vault({
   );
 }
 
+function OllamaSettings() {
+  const [model, setModel] = useState("llama3.2:3b");
+  const [enabled, setEnabled] = useState(false);
+  const [status, setStatus] = useState<{ online: boolean; installed: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function check(selected = model) {
+    try {
+      const next = await api().invoke("ai:status", selected);
+      setStatus(next);
+      return next;
+    } catch {
+      setStatus({ online: false, installed: false });
+      return null;
+    }
+  }
+
+  useEffect(() => {
+    api().invoke("settings:get").then(settings => {
+      const selected = settings.ollamaModel || "llama3.2:3b";
+      setModel(selected);
+      setEnabled(Boolean(settings.ollamaEnabled));
+      check(selected);
+    }).catch(() => undefined);
+    return window.meredian.on("ai:progress", progress => {
+      const percent = progress.total ? ` ${Math.round(progress.completed / progress.total * 100)}%` : "";
+      setMessage(`${progress.status}${percent}`);
+    });
+  }, []);
+
+  async function save(patch: Record<string, unknown>) {
+    await api().invoke("settings:set", patch);
+  }
+
+  async function install() {
+    setBusy(true);
+    setMessage("Starting model download…");
+    try {
+      const next = await api().invoke("ai:pull", model);
+      setStatus(next);
+      setMessage("Model installed.");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Download failed. Check that Ollama is running.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel card" style={{ marginBottom: 20 }}>
+      <div className="card-head"><h3>Local AI · Ollama</h3></div>
+      <p className="muted">Review uncertain crawl results on this laptop. School text is sent to the local Ollama service only when enabled.</p>
+      <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <button className="btn tiny ghost" onClick={() => api().invoke("shell:open", "https://ollama.com/download")}>Install Ollama</button>
+        <button className="btn tiny ghost" onClick={() => check()}>Check connection</button>
+        <span className="muted">{status ? status.online ? status.installed ? "Connected · model installed" : "Connected · model missing" : "Ollama not running" : "Checking…"}</span>
+      </div>
+      <p className="muted" style={{ fontSize: 12 }}>Install and open Ollama, then download a local model below. Downloads can require several GB of space.</p>
+      <label className="field"><span>Local model</span>
+        <select value={model} disabled={busy} onChange={async e => {
+          const selected = e.target.value;
+          setModel(selected);
+          setEnabled(false);
+          await save({ ollamaModel: selected, ollamaEnabled: false });
+          await check(selected);
+        }}>
+          <option value="llama3.2:3b">Llama 3.2 · 3B</option>
+          <option value="llama3.2:1b">Llama 3.2 · 1B</option>
+        </select>
+      </label>
+      <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+        <button className="btn tiny ghost" disabled={!status?.online || busy} onClick={install}>{busy ? "Downloading…" : "Install model"}</button>
+        <label className="row" style={{ gap: 6 }}>
+          <input type="checkbox" checked={enabled} disabled={!enabled && (!status?.installed || busy)} onChange={async e => {
+            const value = e.target.checked;
+            await save({ ollamaEnabled: value, ollamaModel: model });
+            setEnabled(value);
+          }} />
+          Use local AI for uncertain assignments
+        </label>
+      </div>
+      {message && <p role="status" className="muted">{message}</p>}
+    </section>
+  );
+}
+
 function Settings({
   user,
   workspace,
@@ -4048,6 +4170,7 @@ function Settings({
         </div>
       </div>
 
+      <OllamaSettings />
       <div className="grid two" style={{ marginBottom: 20 }}>
         <div className="panel card">
           <div className="card-head">

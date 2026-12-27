@@ -3,6 +3,8 @@
  * background crawling and Study Browser foreground crawling).
  */
 
+import { assessAcademicEvidence } from "./academicEvidence.mjs";
+
 /**
  * Pure-JS recursive extractor for structured JSON/GraphQL API payloads from
  * Toddle, Google Classroom, Canvas LMS, ManageBac, and similar portals.
@@ -84,10 +86,10 @@ export function extractTasksFromJson(payload, sourceLabel = "Academic API") {
     return "";
   }
 
-  function record(item, hintIsTaskArray) {
+  function record(item, hintIsTaskArray, collection) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return;
     const rawType = String(
-      item.type || item.kind || item.itemType || item.item_type || item.eventType || item.category || item.__typename || ""
+      item.type || item.kind || item.itemType || item.item_type || item.plannable_type || item.workType || item.eventType || item.category || item.__typename || ""
     ).toLowerCase();
     if (rawType && EVENT_TYPE_RE.test(rawType) && !/task|assignment|assessment|homework|submission|coursework|quiz|exam/i.test(rawType)) {
       return;
@@ -144,6 +146,11 @@ export function extractTasksFromJson(payload, sourceLabel = "Academic API") {
     const subject = pickSubject(item) || sourceLabel;
     const { due, noDueDate } = parseDue(rawDue);
     const notes = cleanStr(item.description || item.instructions || item.body || item.notes || "");
+    if (assessAcademicEvidence({
+      title, notes, type: rawType, collection, due, points: item.points ?? item.maxPoints ?? item.points_possible,
+      assignmentId: Boolean(item.assignment_id || item.assignmentId || item.taskId),
+      submission: Boolean(item.submission_types || item.submissionTypes)
+    }) !== "accept") return;
     const statusStr = String(item.status || item.submissionStatus || item.state || item.workflow_state || "").toLowerCase();
     const done =
       item.submitted === true ||
@@ -186,7 +193,15 @@ export function extractTasksFromJson(payload, sourceLabel = "Academic API") {
     if (Array.isArray(node)) {
       for (const el of node) {
         if (el && typeof el === "object") {
-          record(el, hintIsTaskArray);
+          if (el.plannable && typeof el.plannable === "object" && el.plannable_type) {
+            record({
+              ...el.plannable,
+              plannable_type: el.plannable_type,
+              due: el.plannable.due || el.plannable.due_at || el.plannable_date,
+              courseName: el.context_name || el.plannable.courseName
+            }, false, hintKey);
+          }
+          record(el, hintIsTaskArray, hintKey);
           walk(el, depth + 1, hintKey);
         }
       }
@@ -259,12 +274,14 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
 (function() {
   const results = [];
   const seen = new Set();
+  const reviewCandidates = [];
+  const assessEvidence = ${assessAcademicEvidence.toString()};
 
   function clean(str) {
     return (str || '').replace(/\\s+/g, ' ').trim();
   }
 
-  function add(title, subject, due, noDueDate, points, notes, done, externalId) {
+  function add(title, subject, due, noDueDate, points, notes, done, externalId, evidence = {}) {
     if (!title || typeof title !== 'string') return;
     let cleanTitle = clean(title).replace(/^[-*•\\d.)\\s]+/, '');
     if (cleanTitle.length < 3 || cleanTitle.length > 200) return;
@@ -295,10 +312,18 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
     const key = externalId
       ? "id:" + String(externalId)
       : cleanTitle.toLowerCase() + "|" + finalSub.toLowerCase() + "|" + dayKey;
-    if (seen.has(key)) return;
-    seen.add(key);
-
-    results.push({
+    const element = evidence.element;
+    const postContext = Boolean(element?.closest?.('[data-testid*="announcement" i], [data-testid*="discussion" i], [class*="announcement-card" i], [data-type="announcement"]'));
+    const assignmentSelector = 'a[href*="/assignments/"], a[href*="/coursework/"], a[href*="/c/"][href*="/a/"]';
+    const link = element?.matches?.(assignmentSelector) || element?.querySelector?.(assignmentSelector);
+    const verdict = assessEvidence({
+      title: cleanTitle, notes, due, points,
+      type: postContext ? "announcement" : evidence.type,
+      assignmentLink: Boolean(link),
+      assignmentId: Boolean(evidence.assignmentId || element?.getAttribute?.("data-assignment-id"))
+    });
+    if (verdict === "reject" || seen.has(key)) return;
+    const task = {
       id: externalId ? String(externalId) : undefined,
       title: cleanTitle,
       subject: finalSub,
@@ -307,7 +332,13 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
       points: points || null,
       notes: clean(notes) || "",
       done: Boolean(done)
-    });
+    };
+    if (verdict === "review") {
+      if (!reviewCandidates.some(c => c.key === key)) reviewCandidates.push({ key, task });
+    } else {
+      seen.add(key);
+      results.push(task);
+    }
   }
 
   const hostname = window.location.hostname.toLowerCase();
@@ -452,7 +483,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
         const extId = el.getAttribute && (el.getAttribute("data-assignment-id") || el.getAttribute("data-stream-item-id"));
 
         if (title && title.trim().length > 3) {
-          add(title, subject, dateParsed.due, dateParsed.noDueDate, points, text.slice(0, 300), isDone, extId || undefined);
+          add(title, subject, dateParsed.due, dateParsed.noDueDate, points, text.slice(0, 300), isDone, extId || undefined, { element: el });
         }
       });
     } catch (e) {}
@@ -498,7 +529,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
                       } else {
                         dateParsed = parseDateFromText(String(due || ""));
                       }
-                      add(title, typeof subject === "string" ? subject : "", dateParsed.due, dateParsed.noDueDate, null, typeof notes === "string" ? notes : "", done, extId);
+                      add(title, typeof subject === "string" ? subject : "", dateParsed.due, dateParsed.noDueDate, null, typeof notes === "string" ? notes : "", done, extId, { type: rawType, assignmentId: Boolean(item.taskId || item.assignmentId) });
                     }
                     findToddleTasks(item, depth + 1);
                   }
@@ -640,7 +671,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
               parsedRow.dateParsed.noDueDate,
               null,
               rowText.slice(0, 300),
-              parsedRow.isDone
+              parsedRow.isDone, undefined, { element: bestRow }
             );
           }
         }
@@ -656,7 +687,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
 
         const parsedRow = parseToddleRowText(text);
         if (parsedRow && parsedRow.title && parsedRow.title.length > 3) {
-          add(parsedRow.title, parsedRow.subject, parsedRow.dateParsed.due, parsedRow.dateParsed.noDueDate, null, text.slice(0, 300), parsedRow.isDone);
+          add(parsedRow.title, parsedRow.subject, parsedRow.dateParsed.due, parsedRow.dateParsed.noDueDate, null, text.slice(0, 300), parsedRow.isDone, undefined, { element: card });
           return;
         }
 
@@ -670,7 +701,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
         const isDone = /submitted|turned in|completed|done|graded/i.test(text);
 
         if (title && title.trim().length > 3) {
-          add(title, subject, dateParsed.due, dateParsed.noDueDate, null, text.slice(0, 300), isDone);
+          add(title, subject, dateParsed.due, dateParsed.noDueDate, null, text.slice(0, 300), isDone, undefined, { element: card });
         }
       });
     } catch (e) {}
@@ -690,7 +721,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
         const isDone = /submitted|graded|done/i.test(text);
 
         if (title && title.trim().length > 3) {
-          add(title, "Canvas Course", dateParsed.due, dateParsed.noDueDate, points, text.slice(0, 300), isDone);
+          add(title, "Canvas Course", dateParsed.due, dateParsed.noDueDate, points, text.slice(0, 300), isDone, undefined, { element: el });
         }
       });
     } catch (e) {}
@@ -706,7 +737,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
         const title = titleEl ? titleEl.textContent : text.split('\\n')[0];
         const dateParsed = parseDateFromText(text);
         if (title && title.trim().length > 3) {
-          add(title, "ManageBac", dateParsed.due, dateParsed.noDueDate, null, text.slice(0, 300), false);
+          add(title, "ManageBac", dateParsed.due, dateParsed.noDueDate, null, text.slice(0, 300), false, undefined, { element: el });
         }
       });
     } catch (e) {}
@@ -733,7 +764,7 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
       const points = ptMatch ? parseInt(ptMatch[1], 10) : null;
       const isDone = /submitted|turned in|completed|done/i.test(text);
 
-      add(title, document.title.split(/[-–|]/)[0]?.trim() || "Webpage", dateParsed.due, dateParsed.noDueDate, points, text.slice(0, 300), isDone);
+      add(title, document.title.split(/[-–|]/)[0]?.trim() || "Webpage", dateParsed.due, dateParsed.noDueDate, points, text.slice(0, 300), isDone, undefined, { element: el });
     });
   } catch (e) {}
 
@@ -742,7 +773,8 @@ export const UNIVERSAL_CRAWLER_SCRIPT = `
     hostname: window.location.hostname,
     title: document.title,
     tasksCount: results.length,
-    tasks: results
+    tasks: results,
+    reviewCandidates: reviewCandidates.filter(c => !seen.has(c.key)).map(c => c.task).slice(0, 60)
   };
 })();
 `;
